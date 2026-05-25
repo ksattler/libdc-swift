@@ -67,7 +67,8 @@ import LibDCBridge
         
         // Heinrichs Weikamp computers
         ComputerModel(name: "Heinrichs Weikamp OSTC 3", family: .hwOstc3, modelID: 0x0A),
-        ComputerModel(name: "Heinrichs Weikamp OSTC 4", family: .hwOstc3, modelID: 0x3B),
+        ComputerModel(name: "Heinrichs Weikamp OSTC 4", family: .hwOstc3, modelID: 0x43),
+        ComputerModel(name: "Heinrichs Weikamp OSTC 5", family: .hwOstc3, modelID: 0x44),
         ComputerModel(name: "Heinrichs Weikamp OSTC Plus", family: .hwOstc3, modelID: 0x13),
         ComputerModel(name: "Heinrichs Weikamp OSTC 2", family: .hwOstc3, modelID: 0x11),
         ComputerModel(name: "Heinrichs Weikamp OSTC Sport", family: .hwOstc3, modelID: 0x12),
@@ -580,7 +581,14 @@ import LibDCBridge
             return
         }
         
-        let actualModel = deviceDataPtr.pointee.devinfo.model
+        // The descriptor's model where it has one (OSTC 4/5: 0x43/0x44): devinfo.model is
+        // the hardware's protocol byte there (0x3B), another number space.
+        let actualModel: UInt32
+        if let descriptor = deviceDataPtr.pointee.descriptor, dc_descriptor_get_model(descriptor) != 0 {
+            actualModel = dc_descriptor_get_model(descriptor)
+        } else {
+            actualModel = deviceDataPtr.pointee.devinfo.model
+        }
         func storable(_ family: DeviceFamily) -> Bool {
             guard requireKnownModel else { return true }
 #if os(macOS)
