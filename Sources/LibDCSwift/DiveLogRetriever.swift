@@ -18,6 +18,10 @@ public class DiveLogRetriever {
         var logCount: Int = 1
         let viewModel: DiveDataViewModel
         var lastFingerprint: Data?
+        /// Fingerprint of the most recently processed dive (the oldest of all dives downloaded
+        /// so far). Used to save a partial fingerprint on IO-abort so the next connection skips
+        /// already-downloaded dives and avoids re-requesting the failing slot.
+        var lastDownloadedFingerprint: Data?
         let deviceName: String
         let deviceUUID: String
         var deviceSerial: String?
