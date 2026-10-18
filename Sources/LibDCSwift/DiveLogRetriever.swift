@@ -18,10 +18,6 @@ public class DiveLogRetriever {
         var logCount: Int = 1
         let viewModel: DiveDataViewModel
         var lastFingerprint: Data?
-        /// Fingerprint of the most recently processed dive (the oldest of all dives downloaded
-        /// so far). Used to save a partial fingerprint on IO-abort so the next connection skips
-        /// already-downloaded dives and avoids re-requesting the failing slot.
-        var lastDownloadedFingerprint: Data?
         let deviceName: String
         let deviceUUID: String
         var deviceSerial: String?
@@ -63,6 +59,11 @@ public class DiveLogRetriever {
         /// A Suunto Nautic/Ocean stepped aside because another app, normally the Suunto app, started using the watch.
         var otherAppActive = false
 
+        /// True when only a user-selected subset of dives is downloaded. The stored
+        /// fingerprint is then neither used as stop marker nor updated, so the
+        /// regular "new dives" download keeps working afterwards.
+        var isSelectiveDownload: Bool = false
+        
         var detectedFamily: dc_family_t = DC_FAMILY_NULL
         var detectedModel: UInt32 = 0
 
@@ -438,7 +439,8 @@ public class DiveLogRetriever {
         }
         
         // Check if this dive matches our stored fingerprint (already downloaded)
-        if let storedFingerprint = context.storedFingerprint,
+        // A selective download walks only the chosen dives: the stored fingerprint is no stop marker then.
+        if !context.isSelectiveDownload, let storedFingerprint = context.storedFingerprint,
            !(context.policy == .session && fingerprintData.isEmpty) {
             if storedFingerprint == fingerprintData {
                 logInfo("✨ Found matching fingerprint - all new dives downloaded")
@@ -664,6 +666,7 @@ public class DiveLogRetriever {
             deviceStorage: DeviceStorage = .shared,
             syncClock: Bool = false,
             useFingerprint: Bool = true,
+            selection: [Data]? = nil,
             onProgress: ((Int, Int) -> Void)? = nil,
             completion: @escaping (Bool) -> Void
         ) {
@@ -676,6 +679,7 @@ public class DiveLogRetriever {
                 deviceStorage: deviceStorage,
                 syncClock: syncClock,
                 useFingerprint: useFingerprint,
+                selection: selection,
                 session: nil,
                 parseHook: nil,
                 closeCoordinator: closeCoordinator,
@@ -698,11 +702,12 @@ public class DiveLogRetriever {
             viewModel: DiveDataViewModel,
             syncClock: Bool = false,
             useFingerprint: Bool = true,
+            selection: [Data]? = nil,
             onProgress: ((Int, Int) -> Void)? = nil,
             completion: @escaping (DiveDownloadResult) -> Void
         ) {
             retrieveDiveLogs(session: session, viewModel: viewModel, syncClock: syncClock, useFingerprint: useFingerprint,
-                             parseHook: nil, onProgress: onProgress, completion: completion)
+                             selection: selection, parseHook: nil, onProgress: onProgress, completion: completion)
         }
 
     static func retrieveDiveLogs(
@@ -710,6 +715,7 @@ public class DiveLogRetriever {
             viewModel: DiveDataViewModel,
             syncClock: Bool = false,
             useFingerprint: Bool = true,
+            selection: [Data]? = nil,
             parseHook: ParseHook?,
             onProgress: ((Int, Int) -> Void)? = nil,
             completion: @escaping (DiveDownloadResult) -> Void
@@ -742,6 +748,7 @@ public class DiveLogRetriever {
                 deviceStorage: session.deviceStorage,
                 syncClock: syncClock,
                 useFingerprint: useFingerprint,
+                selection: selection,
                 session: session,
                 parseHook: parseHook,
                 closeCoordinator: session.closeCoordinator,
@@ -770,6 +777,7 @@ public class DiveLogRetriever {
             deviceStorage: DeviceStorage,
             syncClock: Bool,
             useFingerprint: Bool,
+            selection: [Data]?,
             session: DiveComputerSession?,
             parseHook: ParseHook?,
             closeCoordinator: RetrievalCloseCoordinator,
@@ -849,7 +857,8 @@ public class DiveLogRetriever {
                 context.parseHook = parseHook
                 context.session = session
                 context.identity = session?.identity
-                
+                context.isSelectiveDownload = selection != nil
+
                 let contextPtr = UnsafeMutableRawPointer(Unmanaged.passRetained(context).toOpaque())
                 
                 // Timer requires an active RunLoop on the current thread to fire, and
@@ -891,7 +900,23 @@ public class DiveLogRetriever {
                     }
                 }
                 
-                let foreachStatus = dc_device_foreach(dcDevice, diveCallbackClosure, contextPtr)
+                let foreachStatus: dc_status_t
+                if let selection {
+                    // An empty selection would clear the filter and download everything.
+                    let selectionStatus = selection.isEmpty ? DC_STATUS_INVALIDARGS : selection.reduce(Data(), +).withUnsafeBytes { raw in
+                        set_device_dive_selection(devicePtr, raw.bindMemory(to: UInt8.self).baseAddress, UInt32(selection.count))
+                    }
+                    if selectionStatus == DC_STATUS_SUCCESS {
+                        logInfo("Selective download of \(selection.count) dive(s): \(selection.map { $0.map { String(format: "%02x", $0) }.joined() })")
+                        foreachStatus = dc_device_foreach(dcDevice, diveCallbackClosure, contextPtr)
+                        _ = set_device_dive_selection(devicePtr, nil, 0)
+                    } else {
+                        logError("This device can't download a selection of dives: DC_STATUS_\(statusName(selectionStatus))")
+                        foreachStatus = selectionStatus
+                    }
+                } else {
+                    foreachStatus = dc_device_foreach(dcDevice, diveCallbackClosure, contextPtr)
+                }
                 var driverNonDives: UInt32 = 0
                 if dc_device_get_type(dcDevice) == DC_FAMILY_SUUNTO_NAUTIC,
                    suunto_nautic_device_get_nondives(dcDevice, &driverNonDives) == DC_STATUS_SUCCESS {
@@ -972,7 +997,9 @@ public class DiveLogRetriever {
         let (outcome, unreadable) = settle(status: enumStatus, family: family, context: context)
         let failureStatus = outcome.parseRejected ? context.rejectionStatus : enumStatus
         let downloadSucceeded = outcome.succeeded
-        let shouldSaveFingerprint = outcome.saveFingerprint
+        // A selective download must neither advance nor reset the fingerprint,
+        // so the regular "new dives" download keeps working afterwards.
+        let shouldSaveFingerprint = outcome.saveFingerprint && !context.isSelectiveDownload
         let emptyReadOnly = outcome.emptyReadOnly
         markFinished()
 
@@ -1069,7 +1096,8 @@ public class DiveLogRetriever {
         let identity = context.identity ?? context.session?.identity
         let standIn = context.session?.fingerprintStandIn
         // No fingerprints (Suunto Solution), or no serial and no stand-in to key one by: every download fetches every dive.
-        if commits, let lastFP = context.lastFingerprint, !lastFP.isEmpty, let identity,
+        // A selective download offers no commit: the regular download goes on from the stored fingerprint.
+        if commits, !context.isSelectiveDownload, let lastFP = context.lastFingerprint, !lastFP.isEmpty, let identity,
            identity.storageKey(standIn: standIn) != nil {
             commit = FingerprintCommit(fingerprint: lastFP, identity: identity, standIn: standIn, viewModel: viewModel)
         }
@@ -1154,6 +1182,7 @@ public class DiveLogRetriever {
             bluetoothManager: CoreBluetoothManager,
             syncClock: Bool = false,
             useFingerprint: Bool = true,
+            selection: [Data]? = nil,
             onProgress: ((Int, Int) -> Void)? = nil,
             completion: @escaping (Bool) -> Void
         ) {
@@ -1170,10 +1199,53 @@ public class DiveLogRetriever {
                 deviceStorage: .shared,
                 syncClock: syncClock,
                 useFingerprint: useFingerprint,
+                selection: selection,
                 onProgress: onProgress,
                 completion: completion
             )
         }
+
+    // MARK: - Dive selection
+
+    /// Whether the opened device can list its dives and download a subset of them
+    /// (currently the Shearwater Petrel family: Petrel, Perdix, Teric, Peregrine, ...).
+    public static func supportsDiveSelection(_ devicePtr: UnsafeMutablePointer<device_data_t>) -> Bool {
+        device_supports_dive_selection(devicePtr)
+    }
+
+    private static let manifestCallback: @convention(c) (
+        UnsafePointer<UInt8>?,
+        UInt32,
+        UnsafeMutableRawPointer?
+    ) -> Int32 = { fingerprint, fsize, userdata in
+        guard let fingerprint, let userdata else { return 0 }
+        let box = Unmanaged<ManifestBox>.fromOpaque(userdata).takeUnretainedValue()
+        if let entry = DeviceDiveEntry(fingerprint: Data(bytes: fingerprint, count: Int(fsize))) {
+            box.entries.append(entry)
+        }
+        return 1
+    }
+
+    private final class ManifestBox {
+        var entries: [DeviceDiveEntry] = []
+    }
+
+    /// Reads the list of dives stored on the device (newest first) without downloading
+    /// dive data. Ignores the stored fingerprint, so already downloaded dives are listed too.
+    /// Blocking — call off the main thread. Pass the selected entries' `fingerprint`s
+    /// to `retrieveDiveLogs(selection:)`.
+    public static func listDives(from devicePtr: UnsafeMutablePointer<device_data_t>) -> Result<[DeviceDiveEntry], DeviceDiveListError> {
+        guard supportsDiveSelection(devicePtr) else { return .failure(.unsupported) }
+        let box = ManifestBox()
+        let status = withExtendedLifetime(box) {
+            list_device_dives(devicePtr, manifestCallback, Unmanaged.passUnretained(box).toOpaque())
+        }
+        guard status == DC_STATUS_SUCCESS else {
+            logError("❌ Listing dives failed: \(status)")
+            return .failure(.status(status))
+        }
+        return .success(box.entries)
+    }
 
     public static func getCurrentContext() -> CallbackContext? {
         return currentContext
@@ -1192,4 +1264,35 @@ public class DiveLogRetriever {
     static func markRetrievalFinished(_ holder: RetrievalFlagHolder) {
         holder.isRetrievingLogs = false
     }
+}
+
+
+/// A dive stored on the dive computer, as listed by `DiveLogRetriever.listDives(from:)`.
+public struct DeviceDiveEntry: Identifiable, Hashable {
+    /// libdivecomputer fingerprint — identifies the dive for `retrieveDiveLogs(selection:)`.
+    public let fingerprint: Data
+    /// Start time, built like `GenericParser` builds `DiveData.datetime`, so it can be
+    /// matched against already downloaded dives.
+    public let datetime: Date
+
+    public var id: Data { fingerprint }
+
+    /// Shearwater fingerprints are the dive's start time as 32-bit big-endian
+    /// device ticks (seconds since 1970 in the computer's local time).
+    init?(fingerprint: Data) {
+        guard fingerprint.count == 4 else { return nil }
+        let ticks = fingerprint.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let components = utc.dateComponents([.year, .month, .day, .hour, .minute, .second],
+                                            from: Date(timeIntervalSince1970: TimeInterval(ticks)))
+        guard let date = Calendar(identifier: .gregorian).date(from: components) else { return nil }
+        self.fingerprint = fingerprint
+        self.datetime = date
+    }
+}
+
+public enum DeviceDiveListError: Error {
+    case unsupported
+    case status(dc_status_t)
 }
