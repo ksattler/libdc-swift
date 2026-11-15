@@ -90,11 +90,29 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
     /// "u-connectXpress SPS", UBX-16011192) the device will not send any data
     /// until the central writes an initial credit count to this characteristic.
     private var creditsCharacteristic: CBCharacteristic?
+    /// Channel on which the peer announces its own credits, when that is a
+    /// separate characteristic (Telit/Stollmann Terminal I/O: "UART Credits TX").
+    /// nil for u-blox SPS, where `creditsCharacteristic` serves both directions.
+    private var creditsIndicationCharacteristic: CBCharacteristic?
+    /// Telit/Stollmann Terminal I/O (OSTC 2/3/Plus/Sport, service FEFB). Like
+    /// u-blox SPS, the module only sends as many notifications as the central
+    /// has granted credits; without top-ups it stops after its initial pool.
+    /// Compared as CBUUID: CoreBluetooth reports this 16-bit UUID as "FEFB".
+    private static let terminalIOServiceUUID = CBUUID(string: "FEFB")
+    private static let terminalIODataRX = CBUUID(string: "00000001-0000-1000-8000-008025000000")     // central -> device data (write)
+    private static let terminalIODataTX = CBUUID(string: "00000002-0000-1000-8000-008025000000")     // device -> central data (notify)
+    private static let terminalIOCreditsRX = CBUUID(string: "00000003-0000-1000-8000-008025000000")  // credits we grant (write)
+    private static let terminalIOCreditsTX = CBUUID(string: "00000004-0000-1000-8000-008025000000")  // credits the device grants (indicate)
     private static let creditBatch: UInt8 = 0x40  // 64 packets per top-up
     private static let creditLowWater: Int = 32   // refill once budget hits this
     /// Credits still owed to us by the peer: how many more notifications the
     /// device may send before it must wait for us to grant more.
     private var peerCreditBudget: Int = 0
+    /// Diagnostics for the RX log: bytes and time since the first packet of the current burst
+    /// (a pause of more than 1 s starts a new burst).
+    private var rxBurstBytes = 0
+    private var rxBurstStart = Date.distantPast
+    private var rxLastPacket = Date.distantPast
     // Queue of raw BLE notification payloads, one entry per didUpdateValueFor
     // call. shearwater_common_slip_read (libdivecomputer) strips a fixed
     // 2-byte header from every dc_iostream_read() call on the assumption
@@ -857,6 +875,7 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
                     writeCharacteristic = nil
                     notifyCharacteristic = nil
                     creditsCharacteristic = nil
+                    creditsIndicationCharacteristic = nil
                     peerCreditBudget = 0
                     self.peripheral = nil
                 }
@@ -1108,6 +1127,7 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
             self.writeCharacteristic = nil
             self.notifyCharacteristic = nil
             self.creditsCharacteristic = nil
+            self.creditsIndicationCharacteristic = nil
             self.peripheral = nil
             self.connectAttempt.close()
         }
@@ -1329,6 +1349,30 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
             }
         }
 
+        // Telit/Stollmann Terminal I/O (OSTC 2/3/Plus/Sport): fixed characteristic UUIDs.
+        // Subscribe to the device's credit indications first; once that is active the
+        // initial credits are granted (see didUpdateNotificationStateFor). The data
+        // notifications are enabled separately by enableNotifications().
+        if service.uuid == CoreBluetoothManager.terminalIOServiceUUID {
+            for characteristic in characteristics {
+                switch characteristic.uuid {
+                case CoreBluetoothManager.terminalIODataRX:
+                    writeCharacteristic = characteristic
+                case CoreBluetoothManager.terminalIODataTX:
+                    notifyCharacteristic = characteristic
+                case CoreBluetoothManager.terminalIOCreditsRX:
+                    creditsCharacteristic = characteristic
+                case CoreBluetoothManager.terminalIOCreditsTX:
+                    creditsIndicationCharacteristic = characteristic
+                    peripheral.setNotifyValue(true, for: characteristic)
+                default:
+                    break
+                }
+            }
+            logInfo("Terminal I/O: data write=\(writeCharacteristic != nil) notify=\(notifyCharacteristic != nil), credits grant=\(creditsCharacteristic != nil) indicate=\(creditsIndicationCharacteristic != nil)")
+            return
+        }
+
         // U-blox / HW SPS layout (OSTC 4/5): FIRST write+notify = data FIFO,
         // SECOND write+notify = credits channel (must not carry protocol bytes).
         if isUBloxSPS {
@@ -1420,7 +1464,7 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
         }
 
         // Credits-channel notifications carry flow-control bytes, not payload.
-        if characteristic === creditsCharacteristic {
+        if characteristic === creditsCharacteristic || characteristic === creditsIndicationCharacteristic {
             if let first = data.first {
                 logInfo("Received \(Int8(bitPattern: first)) credits from peer")
             }
@@ -1456,7 +1500,15 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
             }
         }
 
-        logDebug("BLE RX: \(data.count) bytes (budget=\(peerCreditBudget))")
+        let now = Date()
+        if now.timeIntervalSince(rxLastPacket) > 1.0 {
+            rxBurstBytes = 0
+            rxBurstStart = now
+        }
+        rxBurstBytes += data.count
+        let gapMs = Int(now.timeIntervalSince(rxLastPacket) * 1000)
+        rxLastPacket = now
+        logDebug("BLE RX: \(data.count) bytes (budget=\(peerCreditBudget), total=\(rxBurstBytes), t=\(Int(now.timeIntervalSince(rxBurstStart) * 1000)) ms, gap=\(min(gapMs, 9999)) ms)")
 
         // Signal that data is available - wake up any waiting read
         dataAvailableSemaphore.signal()
@@ -1505,6 +1557,14 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        // Credit grants may be with-response writes (Terminal I/O); their acks must not
+        // complete a pending data write in write().
+        if characteristic === creditsCharacteristic {
+            if let error = error {
+                logError("Error granting credits: \(error.localizedDescription)")
+            }
+            return
+        }
         lastWriteError = error
         if let error = error {
             logError("Error writing to characteristic: \(error.localizedDescription)")
@@ -1524,7 +1584,8 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
         // Once the credits characteristic is notifying we must grant the peer
         // an initial credit pool; without this, the OSTC 4/5 won't send the
         // protocol echo and downloads will time out.
-        if characteristic === creditsCharacteristic && characteristic.isNotifying {
+        let creditsChannel = creditsIndicationCharacteristic ?? creditsCharacteristic
+        if characteristic === creditsChannel && characteristic.isNotifying {
             sendInitialCredits()
         }
     }
@@ -1545,8 +1606,10 @@ public class CoreBluetoothManager: NSObject, CoreBluetoothManagerProtocol, Obser
     }
     
     private func isKnownSerialService(_ uuid: CBUUID) -> SerialService? {
+        // Compare as CBUUID: CoreBluetooth reports 16-bit UUIDs in short form
+        // ("FEFB"), which never equals the full 128-bit string in the table.
         return knownSerialServices.first { service in
-            uuid.uuidString.lowercased() == service.uuid.lowercased()
+            uuid == CBUUID(string: service.uuid)
         }
     }
     
