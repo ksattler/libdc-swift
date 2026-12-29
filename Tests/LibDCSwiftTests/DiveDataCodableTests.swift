@@ -23,8 +23,7 @@ final class DiveDataCodableTests: XCTestCase {
 
     func testEveryProfilePointPropertyIsEncoded() throws {
         try assertEncodesAllStoredProperties(Self.fullPoint, notEncoded: [
-            // Known gaps, not encoded yet: lost on save.
-            "tankPressures", "rawEvents", "decoKind",
+            "rawEvents", // decoded form is in `events`; raw payloads not stored yet
         ])
     }
 
@@ -42,6 +41,21 @@ final class DiveDataCodableTests: XCTestCase {
     func testFingerprintSurvivesRoundTrip() throws {
         let decoded = try roundTrip(Self.fullDive)
         XCTAssertEqual(decoded.fingerprint, Data([0xDE, 0xAD, 0xBE, 0xEF]))
+    }
+
+    func testProfilePointKeepsTankPressuresAndDecoKind() throws {
+        let decoded = try XCTUnwrap(roundTrip(Self.fullDive).profile.first)
+        XCTAssertEqual(decoded.tankPressures, [0: 180, 1: 200])
+        XCTAssertEqual(decoded.decoKind, .ndl)
+    }
+
+    func testEmptyTankPressuresAreNotWritten() throws {
+        let point = DiveProfilePoint(time: 0, depth: 1)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Self.encoder.encode(point)) as? [String: Any])
+        XCTAssertNil(object["tankPressures"])
+        let decoded = try JSONDecoder().decode(DiveProfilePoint.self, from: Self.encoder.encode(point))
+        XCTAssertEqual(decoded.tankPressures, [:])
+        XCTAssertNil(decoded.decoKind)
     }
 
     func testRoundTripKeepsEveryEncodedValue() throws {

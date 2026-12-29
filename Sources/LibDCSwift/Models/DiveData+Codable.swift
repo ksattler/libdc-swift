@@ -59,10 +59,12 @@ extension DiveEvent: Codable {
 
 extension DiveProfilePoint: Codable {
     private enum CodingKeys: String, CodingKey {
-        case time, depth, temperature, pressure, po2, pn2, phe, events
-        case ndl, decoStop, decoTime, tts, currentGas, cns
+        case time, depth, temperature, pressure, tankPressures, po2, pn2, phe, events
+        case decoKind, ndl, decoStop, decoTime, tts, currentGas, cns
         case rbt, heartbeat, bearing, setpoint, diveMode
     }
+
+    // `rawEvents` are not encoded yet: `events` holds the decoded form.
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -70,10 +72,15 @@ extension DiveProfilePoint: Codable {
         try container.encode(depth, forKey: .depth)
         try container.encodeIfPresent(temperature, forKey: .temperature)
         try container.encodeIfPresent(pressure, forKey: .pressure)
+        // Only written when a transmitter reported: keeps every other sample small.
+        if !tankPressures.isEmpty {
+            try container.encode(tankPressures, forKey: .tankPressures)
+        }
         try container.encodeIfPresent(po2, forKey: .po2)
         try container.encodeIfPresent(pn2, forKey: .pn2)
         try container.encodeIfPresent(phe, forKey: .phe)
         try container.encode(events, forKey: .events)
+        try container.encodeIfPresent(decoKind, forKey: .decoKind)
         try container.encodeIfPresent(ndl, forKey: .ndl)
         try container.encodeIfPresent(decoStop, forKey: .decoStop)
         try container.encodeIfPresent(decoTime, forKey: .decoTime)
@@ -94,10 +101,12 @@ extension DiveProfilePoint: Codable {
             depth: try container.decode(Double.self, forKey: .depth),
             temperature: try container.decodeIfPresent(Double.self, forKey: .temperature),
             pressure: try container.decodeIfPresent(Double.self, forKey: .pressure),
+            tankPressures: try container.decodeIfPresent([Int: Double].self, forKey: .tankPressures) ?? [:],
             po2: try container.decodeIfPresent(Double.self, forKey: .po2),
             pn2: try container.decodeIfPresent(Double.self, forKey: .pn2),
             phe: try container.decodeIfPresent(Double.self, forKey: .phe),
             events: try container.decode([DiveEvent].self, forKey: .events),
+            decoKind: try container.decodeIfPresent(DecoKind.self, forKey: .decoKind),
             ndl: try container.decodeIfPresent(UInt32.self, forKey: .ndl),
             decoStop: try container.decodeIfPresent(Double.self, forKey: .decoStop),
             decoTime: try container.decodeIfPresent(UInt32.self, forKey: .decoTime),
@@ -165,6 +174,34 @@ extension DiveData.DiveMode: Codable {
         case .openCircuit:          try container.encode("openCircuit")
         case .closedCircuit:        try container.encode("closedCircuit")
         case .semiClosedCircuit:    try container.encode("semiClosedCircuit")
+        }
+    }
+}
+
+// MARK: - DecoKind + Codable
+
+extension DecoKind: Codable {
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        switch value {
+        case "ndl":         self = .ndl
+        case "safetyStop":  self = .safetyStop
+        case "decoStop":    self = .decoStop
+        case "deepStop":    self = .deepStop
+        default:
+            throw DecodingError.dataCorruptedError(
+                in: try decoder.singleValueContainer(),
+                debugDescription: "Unknown DecoKind: \(value)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .ndl:          try container.encode("ndl")
+        case .safetyStop:   try container.encode("safetyStop")
+        case .decoStop:     try container.encode("decoStop")
+        case .deepStop:     try container.encode("deepStop")
         }
     }
 }
