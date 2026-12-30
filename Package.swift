@@ -168,6 +168,7 @@ let package = Package(
                 .copy("Fixtures/reefnet_sensus_synthetic.dcrec"),
                 .copy("Fixtures/hw_ostc_mk2_synthetic.dcrec"),
                 .copy("Fixtures/shearwater_petrel_serial_synthetic.dcrec"),
+                .copy("Fixtures/ostc5_ble_loss_1a0b08093a.bin"),
                 .copy("Fixtures/Hardware")
             ]
         )
