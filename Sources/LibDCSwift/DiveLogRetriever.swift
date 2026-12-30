@@ -1295,7 +1295,7 @@ public class DiveLogRetriever {
 
 
 /// A dive stored on the dive computer, as listed by `DiveLogRetriever.listDives(from:)`.
-public struct DeviceDiveEntry: Identifiable, Hashable {
+public struct DeviceDiveEntry: Identifiable, Hashable, Sendable {
     /// libdivecomputer fingerprint — identifies the dive for `retrieveDiveLogs(selection:)`.
     public let fingerprint: Data
     /// Start time, built like `GenericParser` builds `DiveData.datetime`, so it can be
@@ -1333,7 +1333,7 @@ public struct DeviceDiveEntry: Identifiable, Hashable {
     }
 }
 
-public enum DeviceDiveListError: Error {
+public enum DeviceDiveListError: Error, Sendable {
     case unsupported
     case status(dc_status_t)
 }

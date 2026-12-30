@@ -3,7 +3,7 @@ import Clibdivecomputer
 import LibDCBridge
 import SwiftUI
 
-public enum DiveEvent: Hashable {
+public enum DiveEvent: Hashable, Sendable {
     case ascent
     case violation
     case decoStop
@@ -63,9 +63,9 @@ public enum DiveEvent: Hashable {
 /// `DiveEvent` is a lossy, payload-free summary kept for compatibility; this
 /// carries the full payload (type, value, flags) and covers every event type,
 /// including ones `DiveEvent` has no case for.
-public struct RawDiveEvent: Hashable {
+public struct RawDiveEvent: Hashable, Sendable {
     /// libdivecomputer's `parser_sample_event_t`, as a Swift enum.
-    public enum EventType: Hashable {
+    public enum EventType: Hashable, Sendable {
         case none
         case decoStop
         case rbt
@@ -130,7 +130,7 @@ public struct RawDiveEvent: Hashable {
     }
 
     /// Whether the event marks the start or end of a condition (`SAMPLE_FLAGS_BEGIN`/`END`).
-    public enum Phase: Hashable {
+    public enum Phase: Hashable, Sendable {
         case none
         case begin
         case end
@@ -179,7 +179,7 @@ public struct RawDiveEvent: Hashable {
 }
 
 /// What a `DC_SAMPLE_DECO` sample describes (libdivecomputer's `dc_deco_type_t`).
-public enum DecoKind: Hashable {
+public enum DecoKind: Hashable, Sendable {
     case ndl
     case safetyStop
     case decoStop
@@ -196,7 +196,7 @@ public enum DecoKind: Hashable {
     }
 }
 
-public struct DiveProfilePoint {
+public struct DiveProfilePoint: Sendable {
     public let time: TimeInterval
     public let depth: Double
     public let temperature: Double?
@@ -280,7 +280,7 @@ public struct DiveProfilePoint {
     }
 }
 
-public struct GasMix {
+public struct GasMix: Sendable {
     public let helium: Double
     public let oxygen: Double
     public let nitrogen: Double
@@ -305,7 +305,7 @@ public struct GasMix {
     }
 }
 
-public struct TankInfo {
+public struct TankInfo: Sendable {
     public let gasMix: Int  // Index to gas mix
     public let type: dc_tankvolume_t
     public let volume: Double
@@ -326,8 +326,8 @@ public struct TankInfo {
     }
 }
 
-public struct DecoModel {
-    public enum DecoType {
+public struct DecoModel: Sendable {
+    public enum DecoType: Sendable {
         case none
         case buhlmann
         case vpm
@@ -369,7 +369,7 @@ public struct DecoModel {
     }
 }
 
-public struct Location {
+public struct Location: Sendable {
     public let latitude: Double
     public let longitude: Double
     public let altitude: Double
@@ -381,7 +381,7 @@ public struct Location {
     }
 }
 
-public struct DiveData: Identifiable {
+public struct DiveData: Identifiable, Sendable {
     public let id = UUID()
     public var number: Int  // Mutable to allow renumbering after download (oldest = 1)
     public let datetime: Date
@@ -463,7 +463,7 @@ public struct DiveData: Identifiable {
     // through the standard pipeline instead of a family-specific bypass.
     public var vendorSamples: [VendorSample]
 
-    public struct Tank {
+    public struct Tank: Sendable {
         public var name: String?
         public var volume: Double
         public var workingPressure: Double
@@ -474,7 +474,7 @@ public struct DiveData: Identifiable {
         public var beginTime: TimeInterval?
         public var endTime: TimeInterval?
 
-        public enum Usage {
+        public enum Usage: Sendable {
             case none
             case oxygen
             case diluent
@@ -497,7 +497,7 @@ public struct DiveData: Identifiable {
     /// A DC_SAMPLE_VENDOR record: an opaque vendor-tagged payload at a sample
     /// time. `type` is libdivecomputer's `parser_sample_vendor_t` value
     /// (e.g. SAMPLE_VENDOR_SUUNTO_NAUTIC); `data` is the raw bytes.
-    public struct VendorSample {
+    public struct VendorSample: Sendable {
         public let time: TimeInterval
         public let type: UInt32
         public let data: Data
@@ -509,7 +509,7 @@ public struct DiveData: Identifiable {
         }
     }
 
-    public struct DecoStop {
+    public struct DecoStop: Sendable {
         public var depth: Double
         public var time: TimeInterval
         public var type: Int
@@ -521,7 +521,7 @@ public struct DiveData: Identifiable {
         }
     }
     
-    public struct Location {
+    public struct Location: Sendable {
         public var latitude: Double
         public var longitude: Double
         public var altitude: Double?
@@ -534,7 +534,7 @@ public struct DiveData: Identifiable {
     }
     
     /// A GPS fix at `time` seconds from the dive's start.
-    public struct TimedLocation: Equatable {
+    public struct TimedLocation: Equatable, Sendable {
         public var time: TimeInterval
         public var latitude: Double
         public var longitude: Double
@@ -546,7 +546,7 @@ public struct DiveData: Identifiable {
         }
     }
 
-    public enum DiveMode {
+    public enum DiveMode: Sendable {
         case freedive
         case gauge
         case openCircuit
@@ -564,13 +564,13 @@ public struct DiveData: Identifiable {
         }
     }
     
-    public struct DecoModel {
+    public struct DecoModel: Sendable {
         public var type: DecoType
         public var conservatism: Int
         public var gfLow: UInt32?
         public var gfHigh: UInt32?
         
-        public enum DecoType {
+        public enum DecoType: Sendable {
             case none
             case buhlmann
             case vpm
