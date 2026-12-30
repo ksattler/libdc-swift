@@ -63,6 +63,18 @@ final class GenericParserSampleTests: XCTestCase {
         return acc.data.profile
     }
 
+    // MARK: - Header dive mode
+
+    /// The header's mode is the dive's mode (a fork change once left it at
+    /// the accumulator's `.openCircuit` default, so every CCR dive read as OC).
+    func testHeaderDiveMode() {
+        XCTAssertEqual(GenericParser.diveMode(fromHeader: DC_DIVEMODE_CCR.rawValue), .closedCircuit)
+        XCTAssertEqual(GenericParser.diveMode(fromHeader: DC_DIVEMODE_SCR.rawValue), .semiClosedCircuit)
+        XCTAssertEqual(GenericParser.diveMode(fromHeader: DC_DIVEMODE_OC.rawValue), .openCircuit)
+        XCTAssertEqual(GenericParser.diveMode(fromHeader: DC_DIVEMODE_GAUGE.rawValue), .gauge)
+        XCTAssertEqual(GenericParser.diveMode(fromHeader: DC_DIVEMODE_FREEDIVE.rawValue), .freedive)
+    }
+
     // MARK: - Sample timing
 
     func testValuesBelongToTheSampleTheyFollow() {

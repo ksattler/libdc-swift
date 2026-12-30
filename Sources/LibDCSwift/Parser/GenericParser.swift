@@ -94,6 +94,18 @@ public class GenericParser {
     ///   - type: Type of field to retrieve
     ///   - flags: Optional flags for field retrieval
     /// - Returns: The field value if successful, nil otherwise
+    /// `DC_FIELD_DIVEMODE` as `DiveData.DiveMode`; unknown values count as open circuit.
+    static func diveMode(fromHeader value: UInt32) -> DiveData.DiveMode {
+        switch value {
+        case DC_DIVEMODE_FREEDIVE.rawValue: .freedive
+        case DC_DIVEMODE_GAUGE.rawValue: .gauge
+        case DC_DIVEMODE_OC.rawValue: .openCircuit
+        case DC_DIVEMODE_CCR.rawValue: .closedCircuit
+        case DC_DIVEMODE_SCR.rawValue: .semiClosedCircuit
+        default: .openCircuit
+        }
+    }
+
     private static func getField<T>(_ parser: OpaquePointer?, type: dc_field_type_t, flags: UInt32 = 0) -> T? {
         let value = UnsafeMutableRawPointer.allocate(byteCount: MemoryLayout<T>.size, alignment: MemoryLayout<T>.alignment)
         defer { value.deallocate() }
@@ -416,17 +428,12 @@ public class GenericParser {
         
         let wrapper = SampleAccumulator()
 
-        // Dive mode from the header, so every profile point carries it (the
-        // app colours profile segments by mode).
+        // Dive mode from the header: the dive's mode, and the starting mode of
+        // every profile point (the app colours profile segments by mode).
         if let modeValue: UInt32 = getField(parser, type: DC_FIELD_DIVEMODE) {
-            wrapper.data.sampleDiveMode = switch modeValue {
-            case DC_DIVEMODE_FREEDIVE.rawValue: .freedive
-            case DC_DIVEMODE_GAUGE.rawValue: .gauge
-            case DC_DIVEMODE_OC.rawValue: .openCircuit
-            case DC_DIVEMODE_CCR.rawValue: .closedCircuit
-            case DC_DIVEMODE_SCR.rawValue: .semiClosedCircuit
-            default: .openCircuit
-            }
+            let headerMode = Self.diveMode(fromHeader: modeValue)
+            wrapper.data.diveMode = headerMode
+            wrapper.data.sampleDiveMode = headerMode
         }
 
         let wrapperPtr = UnsafeMutableRawPointer(Unmanaged.passRetained(wrapper).toOpaque())
