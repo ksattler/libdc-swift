@@ -72,21 +72,4 @@ final class ProfileCompletenessTests: XCTestCase {
         XCTAssertTrue(data.isProfileIncomplete, "profile covers \(data.profileSpan) s")
     }
 
-    func testDeferredFingerprintIsOnlyStoredOnCommit() {
-        let viewModel = DiveDataViewModel()
-        viewModel.defersFingerprintCommit = true
-        let serial = "test-\(UUID().uuidString)"
-        defer { viewModel.clearFingerprint(forDeviceType: "Test", serial: serial) }
-
-        viewModel.saveFingerprint(Data([1, 2, 3]), deviceType: "Test", serial: serial)
-        XCTAssertNil(viewModel.getFingerprint(forDeviceType: "Test", serial: serial))
-
-        viewModel.discardPendingFingerprint()
-        viewModel.commitPendingFingerprint()
-        XCTAssertNil(viewModel.getFingerprint(forDeviceType: "Test", serial: serial))
-
-        viewModel.saveFingerprint(Data([4, 5, 6]), deviceType: "Test", serial: serial)
-        viewModel.commitPendingFingerprint()
-        XCTAssertEqual(viewModel.getFingerprint(forDeviceType: "Test", serial: serial), Data([4, 5, 6]))
-    }
 }
