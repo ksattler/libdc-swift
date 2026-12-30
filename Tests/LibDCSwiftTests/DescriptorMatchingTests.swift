@@ -87,12 +87,10 @@ final class DescriptorMatchingTests: XCTestCase {
     /// any OTHER entry still fails: libdivecomputer's own HW_OSTC3
     /// descriptors share model `0` across OSTC 2/3/Plus/Sport/2 TR (its wire
     /// protocol doesn't discriminate the sub-model), so `supportedModels`
-    /// assigns each a distinct picker-UI-only byte that never resolves. OSTC 4
-    /// is a different kind of mismatch: `supportedModels` has `0x3B`, but the
-    /// libdivecomputer descriptor for OSTC 4 is model `0x43`.
+    /// assigns each a distinct picker-UI-only byte that never resolves.
     func testEverySupportedModelHasAMatchingDescriptor() throws {
         let knownUnresolved: Set<String> = [
-            "Heinrichs Weikamp OSTC 3", "Heinrichs Weikamp OSTC 4", "Heinrichs Weikamp OSTC Plus",
+            "Heinrichs Weikamp OSTC 3", "Heinrichs Weikamp OSTC Plus",
             "Heinrichs Weikamp OSTC 2", "Heinrichs Weikamp OSTC Sport", "Heinrichs Weikamp OSTC 2 TR",
         ]
 
