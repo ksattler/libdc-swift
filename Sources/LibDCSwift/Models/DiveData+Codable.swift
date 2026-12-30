@@ -375,6 +375,30 @@ extension DiveData.DecoModel: Codable {
     }
 }
 
+// MARK: - DiveData.TimedLocation + Codable
+
+extension DiveData.TimedLocation: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case time, latitude, longitude
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            time: try container.decode(TimeInterval.self, forKey: .time),
+            latitude: try container.decode(Double.self, forKey: .latitude),
+            longitude: try container.decode(Double.self, forKey: .longitude)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(time, forKey: .time)
+        try container.encode(latitude, forKey: .latitude)
+        try container.encode(longitude, forKey: .longitude)
+    }
+}
+
 // MARK: - DiveData + Codable
 
 extension DiveData: Codable {
@@ -384,7 +408,7 @@ extension DiveData: Codable {
         case salinity, atmospheric, surfaceTemperature, minTemperature, maxTemperature
         case tankCount, tanks, diveMode, decoModel, location
         case rbt, heartbeat, bearing, setpoint, ppo2Readings, cns, decoStop
-        case reportedDivetime, fingerprint
+        case reportedDivetime, fingerprint, locationTrack
     }
 
     // `vendorSamples` are not encoded on purpose: raw per-sample vendor bytes
@@ -421,6 +445,9 @@ extension DiveData: Codable {
         try container.encodeIfPresent(decoStop, forKey: .decoStop)
         try container.encodeIfPresent(reportedDivetime, forKey: .reportedDivetime)
         try container.encodeIfPresent(fingerprint, forKey: .fingerprint)
+        if !locationTrack.isEmpty {
+            try container.encode(locationTrack, forKey: .locationTrack)
+        }
 
         let readings = ppo2Readings.map { PPO2Reading(sensor: $0.sensor, value: $0.value) }
         try container.encode(readings, forKey: .ppo2Readings)
@@ -460,6 +487,7 @@ extension DiveData: Codable {
             cns: try container.decodeIfPresent(Double.self, forKey: .cns),
             decoStop: try container.decodeIfPresent(DecoStop.self, forKey: .decoStop),
             fingerprint: try container.decodeIfPresent(Data.self, forKey: .fingerprint),
+            locationTrack: try container.decodeIfPresent([TimedLocation].self, forKey: .locationTrack) ?? [],
             reportedDivetime: try container.decodeIfPresent(TimeInterval.self, forKey: .reportedDivetime)
         )
     }

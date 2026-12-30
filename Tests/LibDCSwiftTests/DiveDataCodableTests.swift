@@ -65,6 +65,19 @@ final class DiveDataCodableTests: XCTestCase {
         XCTAssertEqual(try Self.json(decoded), try Self.json(original))
     }
 
+    func testLocationTrackSurvivesRoundTrip() throws {
+        let decoded = try roundTrip(Self.fullDive)
+        XCTAssertEqual(decoded.locationTrack, Self.fullDive.locationTrack)
+    }
+
+    func testPayloadWithoutLocationTrackStillDecodes() throws {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Self.encoder.encode(Self.fullDive)) as? [String: Any])
+        object.removeValue(forKey: "locationTrack")
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+
+        XCTAssertEqual(try JSONDecoder().decode(DiveData.self, from: legacy).locationTrack, [])
+    }
+
     func testPayloadWithoutFingerprintStillDecodes() throws {
         // Payloads written before the fingerprint was encoded.
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Self.encoder.encode(Self.fullDive)) as? [String: Any])
@@ -136,5 +149,7 @@ final class DiveDataCodableTests: XCTestCase {
         decoStop: DiveData.DecoStop(depth: 3, time: 180, type: 1),
         fingerprint: Data([0xDE, 0xAD, 0xBE, 0xEF]),
         vendorSamples: [DiveData.VendorSample(time: 60, type: 1, data: Data([1, 2]))],
+        locationTrack: [DiveData.TimedLocation(time: 0, latitude: 12.1, longitude: -68.9),
+                        DiveData.TimedLocation(time: 3600, latitude: 12.2, longitude: -68.8)],
         reportedDivetime: 3620)
 }
